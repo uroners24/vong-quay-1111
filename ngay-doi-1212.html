@@ -1087,11 +1087,13 @@ html,body{background:#0c0f0d}
    Lấy từ Lucas Black Card (black_friday_2711/the_cao) + luật mới của máy gắp Black Friday (may_gap/src/engine.js, Admin 20/11):
    - lượt nào cũng có quà (khách dùng dịch vụ / mua hàng tại cửa hàng = 1 lượt);
    - quà đặc biệt CHỈ trong 50 lượt THẬT đầu tiên của chương trình (từ ngày đầu sự kiện; lượt demo / Content không tính):
-     hub JCPAL 2 · nón Hyper 3 · túi da 2 · khăn lau 2 · Giảm 10% 1 = 10 quà, nhịp 3–5 tự co để ra hết trước khách 50;
-   - quà thường = túi YOYO / móc khóa Lucas (ra đều nhau); từ khách 51 chỉ còn 2 món này;
+     hub JCPAL 2 · nón Hyper 3 · túi da 2 · khăn lau 2 · Giảm 10% 1 = 10 quà; nhịp cố định (Admin 30/11): mỗi vòng 5 lượt =
+     2 móc khóa + 2 YOYO (xếp ngẫu nhiên) rồi lượt 5 quà đặc biệt → 10 vòng = 50 khách;
+   - quà thường = túi YOYO / móc khóa Lucas; từ khách 51 (hoặc hết quà đặc biệt) vòng 4 lượt = 2 móc khóa + 2 YOYO;
    - hết cả YOYO + móc khóa (và hết quà đặc biệt còn suất) thì KHÓA máy (màn hình "Hết quà"), không ra Giảm 10% dự phòng;
    - tồn kho TỰ NẠP sẵn (DEFAULT_STOCK, Admin 30/11), nhân viên chỉ chỉnh khi cần ở Quản lý → Tồn kho; suất sửa ở Quản lý → Suất quà;
-   - trước ngày sự kiện (DEMO) và chế độ Content: tỉ lệ tự nhiên (contentOdds), không đụng kho, không tính vào 50 khách.
+   - DEMO (trước ngày sự kiện): cùng nhịp 2–2–1 nhưng không đụng kho; Content: tỉ lệ tự nhiên (contentOdds); cả hai không tính vào 50 khách;
+   - thẻ còn lại (decoyFor): trúng quà thường → hé 1 quà đặc biệt; trúng quà đặc biệt → hé YOYO / móc khóa.
    Hàm thuần: nhận state, trả state mới; không sửa object cũ. */
 (function (TC) {
   "use strict";
@@ -1131,7 +1133,6 @@ html,body{background:#0c0f0d}
     premium: ["hub", "non", "tuida", "wipe"],
     quota: { hub: 2, non: 3, tuida: 2, wipe: 2, giam10: 1 },
     windowSize: 50,
-    rhythm: [3, 5],
     holdMs: 2000,
     contentOdds: { hub: 12, non: 18, tuida: 15, wipe: 13, giam10: 8, yoyo: 20, mockhoa: 14 },
     contentHubGap: 4,
@@ -1286,45 +1287,45 @@ html,body{background:#0c0f0d}
   }
   /* Máy còn ra được quà cho lượt thật kế tiếp không (không thì khóa, chờ nhân viên nhập kho). */
   function canPlay(s) { return fillerKeys(s).length > 0 || giftPool(s).length > 0; }
-  function fillersSinceGift(s) {
-    var live = liveSpins(s);
-    var n = 0;
-    while (live.length > n && isFiller(live[live.length - 1 - n].prize)) { n += 1; }
-    return n;
+  /* ---------- nhịp chia quà (Admin 30/11): mỗi vòng 5 lượt = 2 móc khóa + 2 YOYO (4 lượt đầu xếp ngẫu nhiên) + lượt 5 quà đặc biệt.
+     Hết 50 khách / hết quà đặc biệt: vòng 4 lượt = 2 móc khóa + 2 YOYO. Một món thường hết hàng thì ra món còn lại. ---------- */
+  var BLOCK = 5;
+  /* seq = các lượt đã ra trong cùng dãy (lượt thật, hoặc lượt demo); → { pos, size, block } của lượt kế tiếp */
+  function blockOf(seq, windowed) {
+    var n = seq.length;
+    var w = windowed ? CFG.windowSize : 0;
+    if (n >= w) {
+      var k = (n - w) % (windowed ? 4 : BLOCK);
+      return { pos: k, size: windowed ? 4 : BLOCK, block: seq.slice(n - k) };
+    }
+    var p = n % BLOCK;
+    return { pos: p, size: BLOCK, block: seq.slice(n - p) };
   }
+  function countIn(block, k) { return block.filter(function (x) { return x.prize === k; }).length; }
+  /* 2 suất mỗi món thường trong vòng; còn bao nhiêu suất thì bốc theo đó → thứ tự 4 lượt đầu ngẫu nhiên đều. */
+  function fillerInBlock(block, ok, rnd) {
+    if (!ok.length) { return null; }
+    var need = function (k) { return Math.max(0, 2 - countIn(block, k)); };
+    var open = ok.filter(function (k) { return need(k) > 0; });
+    return open.length ? weighted(open, need, rnd) : ok[Math.floor(rnd() * ok.length)];
+  }
+  function specialTurn(b) { return b.size === BLOCK && b.pos === BLOCK - 1; }
   function pickSpecial(s, rnd) {
     var pool = giftPool(s);
     return pool.length ? weighted(pool, function (k) { return quotaLeft(k, s); }, rnd) : null;
   }
-  /* YOYO / móc khóa: món nào ra ít hơn thì ra trước. Hết cả hai: còn quà đặc biệt trong suất thì ra, không thì null (khóa). */
-  function pickFiller(s, rnd) {
-    var ok = fillerKeys(s);
-    if (!ok.length) { return pickSpecial(s, rnd); }
-    var least = Math.min.apply(null, ok.map(function (k) { return givenOf(k, s); }));
-    var tied = ok.filter(function (k) { return givenOf(k, s) === least; });
-    return tied[Math.floor(rnd() * tied.length)];
-  }
-  /* Sau lo lượt quà thường liền nhau, xác suất ra quà đặc biệt = 1/(hi − gap + 1); tới hi thì chắc chắn. */
-  function dueChance(gap, lo, hi) {
-    if (lo > gap) { return 0; }
-    return 1 / (Math.max(0, hi - gap) + 1);
-  }
-  /* Nhịp tự co: quỹ lượt quà thường còn lại chia đều cho số quà đặc biệt còn phải ra (A); nhịp = [min(3, ⌊A⌋), min(5, ⌈A⌉)]. */
-  function rhythmNow(s, gap) {
-    var need = specialsLeft(s);
-    var avg = need > 0 ? (gap + slotsLeft(s) - need) / need : Infinity;
-    var hi = Math.min(CFG.rhythm[1], Math.max(0, Math.ceil(avg)));
-    var lo = Math.min(CFG.rhythm[0], Math.max(0, Math.floor(avg)), hi);
-    return [lo, hi];
-  }
   /* Lượt thật. Trả null khi không còn món nào ra được (máy khóa). */
   function pickPrize(s, rnd) {
-    var need = specialsLeft(s);
-    if (need > 0 && need >= slotsLeft(s)) { return pickSpecial(s, rnd) || pickFiller(s, rnd); }
-    var gap = fillersSinceGift(s);
-    var r = rhythmNow(s, gap);
-    var due = need > 0 && rnd() < dueChance(gap, r[0], r[1]);
-    return (due && pickSpecial(s, rnd)) || pickFiller(s, rnd);
+    var b = blockOf(liveSpins(s), true);
+    var special = specialTurn(b) ? pickSpecial(s, rnd) : null;
+    return special || fillerInBlock(b.block, fillerKeys(s), rnd) || pickSpecial(s, rnd);
+  }
+  /* DEMO (trước ngày sự kiện): đúng nhịp 2–2–1 để nhân viên chơi thử thấy luật thật; không xét kho, không trừ kho. */
+  function demoSpins(s) { return s.spins.filter(function (x) { return x.test && x.demo && !x.void; }); }
+  function pickDemo(s, rnd) {
+    var b = blockOf(demoSpins(s), false);
+    if (specialTurn(b)) { return weighted(giftKeys(s), function (k) { return Math.max(1, quotaOf(k, s)); }, rnd); }
+    return fillerInBlock(b.block, CFG.after, rnd);
   }
   function pickColour(s, rnd) {
     var ids = variantsOf("yoyo", s).map(function (v) { return v.id; });
@@ -1342,14 +1343,28 @@ html,body{background:#0c0f0d}
 
   /* ---------- một lượt chơi ---------- */
   /* → { prize, colour } hoặc null (lượt thật mà máy hết quà). */
+  /* test: false = lượt thật · "demo" = nhịp 2–2–1 không kho · true (Content) = tỉ lệ tự nhiên */
   function decide(s, test, rnd, force) {
     var forced = force && (CFG.prizes[force] || customOf(force, s)) ? force : "";
     var preview = assign(s, { spins: s.spins.filter(function (x) { return x.test; }) });
-    var prize = forced || (test ? pickContent(preview, rnd) : pickPrize(s, rnd));
+    var prize = forced || (test === "demo" ? pickDemo(s, rnd) : (test ? pickContent(preview, rnd) : pickPrize(s, rnd)));
     if (!prize) { return null; }
     var ids = variantsOf("yoyo", s).map(function (v) { return v.id; });
     var colour = prize !== "yoyo" ? "" : (test ? ids[Math.floor(rnd() * ids.length)] : pickColour(s, rnd));
     return { prize: prize, colour: colour };
+  }
+  /* Thẻ còn lại (chỉ cho xem, không ghi lượt / không trừ kho): trúng YOYO / móc khóa → hé 1 quà đặc biệt bất kỳ;
+     trúng quà đặc biệt → hé YOYO hoặc móc khóa. Ưu tiên món còn hàng; hết thì vẫn hiện (chỉ là hình). */
+  function decoyFor(rec, s, rnd) {
+    var test = !!rec.test;
+    var fillerWon = isFiller(rec.prize);
+    var all = fillerWon ? giftKeys(s) : CFG.after.slice();
+    var stocked = all.filter(function (k) { return k !== rec.prize && (test || available(k, s)); });
+    var pool = stocked.length ? stocked : all.filter(function (k) { return k !== rec.prize; });
+    var prize = pool[Math.floor(rnd() * pool.length)] || all[0];
+    var ids = variantsOf("yoyo", s).map(function (v) { return v.id; });
+    var colour = prize !== "yoyo" ? "" : (test ? ids[Math.floor(rnd() * ids.length)] : pickColour(s, rnd));
+    return { prize: prize, variant: "", landed: colour };
   }
   function giveEntry(rec, vid) {
     return { id: "g-" + rec.id, t: nowIso(), prize: rec.prize, variant: vid, qty: -1, kind: "trao",
@@ -1406,8 +1421,8 @@ html,body{background:#0c0f0d}
     ledgerSum: ledgerSum, liveSpins: liveSpins, givenOf: givenOf, pendingOf: pendingOf, leftOf: leftOf, stockIn: stockIn,
     isFiller: isFiller, fillerKeys: fillerKeys, fillerLeft: fillerLeft, windowSpins: windowSpins, playNo: playNo, inWindow: inWindow,
     slotsLeft: slotsLeft, windowGiven: windowGiven, available: available, quotaOf: quotaOf, quotaLeft: quotaLeft, giftKeys: giftKeys,
-    giftPool: giftPool, specialsLeft: specialsLeft, canPlay: canPlay, fillersSinceGift: fillersSinceGift, rhythmNow: rhythmNow,
-    dueChance: dueChance, pickPrize: pickPrize, pickColour: pickColour, pickContent: pickContent, decide: decide,
+    giftPool: giftPool, specialsLeft: specialsLeft, canPlay: canPlay, blockOf: blockOf, demoSpins: demoSpins, pickDemo: pickDemo,
+    decoyFor: decoyFor, pickPrize: pickPrize, pickColour: pickColour, pickContent: pickContent, decide: decide,
     recordPlay: recordPlay, findSpin: findSpin, needsPick: needsPick, canPick: canPick, defaultPick: defaultPick,
     confirmPlay: confirmPlay, undoLast: undoLast, stockEntry: stockEntry, giveEntry: giveEntry
   };
@@ -2689,8 +2704,8 @@ html,body{background:#0c0f0d}
         return "<tr><td><b>" + esc(E.prizeOf(k, s).name) + "</b></td><td class=\"num\"><input class=\"tc-num\" type=\"number\" inputmode=\"numeric\" min=\"0\" id=\"tcQ-" + esc(k) + "\" value=\"" + E.quotaOf(k, s) + "\"></td>" +
           "<td class=\"num\">" + E.windowGiven(k, s) + "</td><td class=\"num\"><b>" + E.quotaLeft(k, s) + "</b></td><td class=\"num\">" + stockText(k, s) + "</td></tr>";
       }).join("");
-      return "<p>Quà thường: <b>túi YOYO + móc khóa Lucas</b> (ra đều nhau). Quà đặc biệt chỉ ra trong <b>" + CFG.windowSize + " khách thật đầu tiên</b>, nhịp " + CFG.rhythm[0] + "–" + CFG.rhythm[1] +
-        " lượt (ngẫu nhiên, tự co lại để ra hết trước khách " + CFG.windowSize + "); món nào hết hàng thì bỏ qua. Từ khách " + (CFG.windowSize + 1) + " chỉ còn túi YOYO / móc khóa.</p>" +
+      return "<p>Nhịp quà: mỗi vòng <b>5 lượt = 2 móc khóa + 2 túi YOYO</b> (xếp ngẫu nhiên) rồi <b>lượt thứ 5 ra 1 quà đặc biệt</b>, trong <b>" + CFG.windowSize + " khách thật đầu tiên</b>; món nào hết hàng thì bỏ qua. Từ khách " + (CFG.windowSize + 1) +
+        " chỉ còn túi YOYO / móc khóa (2 + 2 mỗi vòng). Thẻ khách không chọn chỉ hé quà cho xem, không trừ kho.</p>" +
         "<table><thead><tr><th>Quà đặc biệt</th><th class=\"num\">Suất</th><th class=\"num\">Đã ra</th><th class=\"num\">Còn suất</th><th class=\"num\">Tồn kho</th></tr></thead><tbody>" + rows + "</tbody></table>" +
         "<div class=\"tc-row\"><button class=\"tc-btn\" type=\"button\" data-act=\"savequota\">Lưu suất</button>" +
         (Object.keys(s.quota || {}).length ? "<button class=\"tc-btn is-soft\" type=\"button\" data-act=\"resetquota\">Về số suất gốc</button>" : "") + "</div>";
@@ -3132,7 +3147,8 @@ html,body{background:#0c0f0d}
       A.unlock();
       var s = S();
       var test = ctx.isTest();
-      var out = E.decide(s, test, Math.random, ctx.takeForce());
+      var mode = test && !ctx.isContent() && ctx.isDemo() ? "demo" : test;
+      var out = E.decide(s, mode, Math.random, ctx.takeForce());
       if (!out) { ctx.render(); return false; }
       var made = E.recordPlay(s, out, { id: Date.now(), day: ctx.today(), test: test, content: ctx.isContent(), demo: !ctx.isContent() && ctx.isDemo() });
       ctx.persist(made.state);
@@ -3213,15 +3229,8 @@ html,body{background:#0c0f0d}
     }
 
     /* ---------- xem thử thẻ còn lại (không ghi lượt, không trừ kho) ---------- */
-    /* Bốc 1 quà khác theo đúng tỉ lệ / kho hiện tại (decide chỉ đọc state, không ghi gì); bốc lại vài lần cho khác quà đã trúng. */
-    function decoyOf(r) {
-      var out = null;
-      for (var i = 0; i < 6; i += 1) {
-        out = E.decide(S(), !!r.test, Math.random);
-        if (!out || out.prize !== r.prize) { break; }
-      }
-      return out ? { prize: out.prize, variant: "", landed: out.colour } : null;
-    }
+    /* Admin 30/11: trúng YOYO / móc khóa → thẻ kia hé 1 quà đặc biệt; trúng quà đặc biệt → hé YOYO / móc khóa (E.decoyFor, chỉ đọc state). */
+    function decoyOf(r) { return E.decoyFor(r, S(), Math.random); }
     function reveal(r) {
       var other = 1 - ui.side;
       var decoy = decoyOf(r);
