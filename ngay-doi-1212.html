@@ -688,6 +688,8 @@ html,body{background:#9e0d14}
 #tc.is-play .nx-front{opacity:.5;transition:opacity .6s}
 @media (orientation:portrait){.nx-front i:nth-child(n+5){display:none}}
 
+#tc.is-lite.is-scratch .nx-tk,#tc.is-lite.is-scratch .nx-tk::after,#tc.is-lite.is-scratch .nx-bk,#tc.is-lite.is-scratch .nx-front i{animation-play-state:paused}
+
 </style>
 </head>
 <body>
@@ -1193,17 +1195,28 @@ html,body{background:#9e0d14}
   /* Thống kê khung hình 10 giây gần nhất (vòng đệm cố định, không cấp phát mỗi khung). */
   var RING_N = 600;
   var ring = { d: new Float32Array(RING_N), t: new Float64Array(RING_N), i: 0, last: 0 };
+  /* 01/12: bản nhẹ (iPad) chỉ đo khi nhân viên mở Quản lý (wake) + 60 giây sau đó, không chạy vòng khung hình cả ngày. */
+  var WAKE_MS = 60000;
+  var rec = { running: false, until: 0 };
+  function nowMs() { return window.performance ? window.performance.now() : Date.now(); }
+  function needed() { return !state.lite || nowMs() < rec.until; }
   function record() {
+    if (rec.running || !window.requestAnimationFrame || !needed()) { return; }
+    rec.running = true;
     var step = function (ts) {
+      if (!needed()) { rec.running = false; ring.last = 0; return; }
       if (document.visibilityState === "visible" && ring.last) {
         ring.d[ring.i] = ts - ring.last; ring.t[ring.i] = ts; ring.i = (ring.i + 1) % RING_N;
       }
       ring.last = document.visibilityState === "visible" ? ts : 0;
       window.requestAnimationFrame(step);
     };
-    if (window.requestAnimationFrame) { window.requestAnimationFrame(step); }
+    window.requestAnimationFrame(step);
   }
+  function wake() { rec.until = nowMs() + WAKE_MS; record(); }
+  onChange(function () { record(); });
   function stats() {
+    wake();
     var now = window.performance ? window.performance.now() : 0;
     var list = [];
     for (var i = 0; i < RING_N; i += 1) { if (ring.t[i] && now - ring.t[i] < 10000) { list.push(ring.d[i]); } }
@@ -1213,7 +1226,7 @@ html,body{background:#9e0d14}
              worst: Math.round(Math.max.apply(null, list)), frames: list.length };
   }
 
-  TC.perf = { isLite: isLite, dpr: dpr, watch: watch, onChange: onChange, choose: choose, record: record, stats: stats,
+  TC.perf = { isLite: isLite, dpr: dpr, watch: watch, onChange: onChange, choose: choose, record: record, wake: wake, stats: stats,
               why: function () { return state.why; } };
 })(window.TC = window.TC || {});
 
@@ -1655,9 +1668,16 @@ html,body{background:#9e0d14}
   var muted = false;
 
   function ready() { return !!ctx && !muted; }
+  /* 01/12: bỏ ngữ cảnh hỏng — đóng hẳn (iOS chỉ cho vài AudioContext mỗi trang; để mồ côi thì tới lúc new AudioContext() lỗi, mất tiếng cả ngày) */
+  function drop() {
+    var old = ctx;
+    ctx = null; master = null; scratchBus = null;
+    try { if (old && old.state !== "closed") { var c = old.close(); if (c && c.catch) { c.catch(function () { return null; }); } } } catch (e) { return; }
+  }
   function unlock() {
     if (muted) { return; }
     try {
+      if (ctx && ctx.state === "closed") { drop(); }
       if (!ctx) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) { return; }
@@ -1673,8 +1693,10 @@ html,body{background:#9e0d14}
         /* dựng sẵn bộ đệm tiếng ồn ngoài cú chạm (không để lần lật thẻ đầu phải tính 1,5 s mẫu ngay lúc thẻ bay) */
         window.setTimeout(function () { if (ctx) { noise(); } }, 30);
       }
-      if (ctx.state === "suspended") { ctx.resume(); }
-    } catch (e) { ctx = null; }
+      /* 01/12: iPad ngủ / khóa màn hình / chuyển tab → Safari để ngữ cảnh ở "interrupted" (không phải "suspended") → trước đây không
+         resume nên mất tiếng + nhạc nền tới khi tải lại trang. Mọi trạng thái khác "running" đều resume trong cú chạm. */
+      if (ctx.state !== "running") { var p = ctx.resume(); if (p && p.catch) { p.catch(function () { return null; }); } }
+    } catch (e) { drop(); }
   }
   function setMuted(on) {
     muted = !!on;
@@ -1706,7 +1728,7 @@ html,body{background:#9e0d14}
       env(g, t, vol, 0.006, dur);
       o.connect(g); g.connect(master);
       o.start(t); o.stop(t + dur + 0.05);
-    } catch (e) { ctx = null; }
+    } catch (e) { drop(); }
   }
   function hiss(dur, vol, delay, from, to, type, q) {
     if (!ready()) { return; }
@@ -1724,7 +1746,7 @@ html,body{background:#9e0d14}
       env(g, t, vol, dur * 0.25, dur);
       src.connect(f); f.connect(g); g.connect(master);
       src.start(t, Math.random()); src.stop(t + dur + 0.05);
-    } catch (e) { ctx = null; }
+    } catch (e) { drop(); }
   }
 
   /* ---------- hiệu ứng ---------- */
@@ -1900,8 +1922,18 @@ html,body{background:#9e0d14}
     events = song.list; evIdx = 0; songStart = at;
     return song.beats;
   }
+  /* 01/12: audio.js dựng ngữ cảnh mới (ngữ cảnh cũ hỏng / bị đóng) → nối lại bus nhạc vào ngữ cảnh mới, chơi tiếp từ đầu bài */
+  function rebind(c) {
+    try { bus.disconnect(); } catch (e) { bus = null; }
+    bus = c.ctx.createGain();
+    bus.gain.value = document.hidden ? 0 : VOL;
+    bus.connect(c.out);
+    shaker = null;
+    loadSong.lastBeats = loadSong(c.ctx, c.ctx.currentTime + 0.3);
+  }
   function tick() {
     var c = A.context(); if (!c) { return; }
+    if (!bus || bus.context !== c.ctx) { rebind(c); }
     var ctx = c.ctx; var horizon = ctx.currentTime + 0.6;
     while (true) {
       if (evIdx >= events.length) {
@@ -2281,6 +2313,7 @@ html,body{background:#9e0d14}
     last = { w: w, h: h, dpr: dpr };
     nails(tipPx(w, h, dpr));
     var keep = ready.filter(function (x) { return same(x, w, h, dpr); });
+    ready.filter(function (x) { return keep.indexOf(x) < 0; }).forEach(release);
     var add = Array.from({ length: Math.max(0, 2 - keep.length) }, function () {
       var c = A.canvasOf(1, 1);
       paintInto(c, w, h, dpr);
@@ -2288,6 +2321,8 @@ html,body{background:#9e0d14}
     });
     ready = keep.concat(add);
   }
+  /* 01/12: canvas bỏ đi → đặt cỡ 0 để Safari trả bộ nhớ ngay (giới hạn tổng bộ nhớ canvas trên iPad, dọn rác thì chậm) */
+  function release(x) { x.canvas.width = 0; x.canvas.height = 0; x.specks.width = 0; x.specks.height = 0; }
   function prepareNext() { if (last) { prepare(last.w, last.h, last.dpr); } }
   /* Phủ lớp bạc lên canvas thẻ; trả về { g, specks } (g ở hệ tọa độ CSS px × dpr). */
   function paint(canvas, w, h, dpr) {
@@ -2300,6 +2335,7 @@ html,body{background:#9e0d14}
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.globalCompositeOperation = "source-over";
       g.drawImage(hit.canvas, 0, 0);
+      hit.canvas.width = 0; hit.canvas.height = 0; /* tấm vẽ sẵn đã chép xong → trả bộ nhớ canvas ngay (Safari iPad) */
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       return { g: g, specks: hit.specks };
     }
@@ -2710,14 +2746,20 @@ html,body{background:#9e0d14}
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
       canvas.removeEventListener("pointerleave", leave);
+      canvas.removeEventListener("lostpointercapture", up);
     }
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("pointermove", move);
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("pointerleave", leave);
+    /* 01/12: iOS có lúc không gửi pointerup / pointercancel (cử chỉ hệ thống, thông báo) → mất "giữ con trỏ" thì coi như nhấc ngón,
+       không thì thẻ kẹt ở trạng thái đang có ngón (mọi lần chạm sau bị bỏ qua, khách không cào được nữa). */
+    canvas.addEventListener("lostpointercapture", up);
 
-    return { progress: progress, auto: auto, isDone: function () { return done; }, destroy: function () { done = true; end(); },
+    /* destroy: trả bộ nhớ bản đồ đốm ngay (Safari iPad giới hạn tổng bộ nhớ canvas, không chờ dọn rác — mỗi lượt bỏ 2 tấm) */
+    function destroy() { done = true; end(); specks.width = 0; specks.height = 0; }
+    return { progress: progress, auto: auto, isDone: function () { return done; }, destroy: destroy,
              coinAt: function () { return toScreen(bot.x, bot.y); } };
   }
 
@@ -3136,6 +3178,7 @@ html,body{background:#9e0d14}
         "<button class=\"tc-btn is-soft\" type=\"button\" data-act=\"full\">" + (TC.desk.isFull() ? "Thoát toàn màn hình" : "Toàn màn hình") + "</button></div>";
     }
     function render() {
+      if (TC.perf.wake) { TC.perf.wake(); } /* 01/12: bản nhẹ chỉ đo hiệu năng khi Quản lý đang mở */
       var s = S();
       var body = { overview: overviewHtml, gifts: giftsHtml, stock: stockHtml, history: historyHtml, spins: spinsHtml, device: deviceHtml, backup: TC.backup.html }[admin.tab]();
       el.admin.innerHTML = "<h2>Quản lý · Lucas Double Card 12.12</h2><p>Hôm nay " + E.shortDay(ctx.today()) + " · khách đã chơi " + E.liveSpins(s).length + " lượt</p>" +
@@ -3476,6 +3519,9 @@ html,body{background:#9e0d14}
     /* ---------- bắt đầu ---------- */
     function start(chosen) {
       if (ui.phase !== "idle" || ctx.blocked() || !el.result.hidden || !el.adminLayer.hidden) { return false; }
+      /* 01/12: cặp thẻ cũ còn đang bay đi (0,52 s sau "Tiếp tục") → chưa nhận chạm; trước đây chạm lúc này thì lượt mới bị
+         mountFoils() của cặp mới xóa mất ảnh quà dưới lớp nhũ (khách cào ra ô trống). Lớp nhũ chưa vẽ xong lúc mở trang cũng chờ. */
+      if (el.pair.classList.contains("is-leaving") || ui.surfaces.length < 2) { return false; }
       A.unlock();
       var s = S();
       var test = ctx.isTest();
@@ -3672,6 +3718,7 @@ html,body{background:#9e0d14}
     }
     function finish() {
       var r = rec();
+      if (ui.phase !== "result") { return; } /* 01/12: chạm đúp "Đã trao quà" chỉ tính 1 lần */
       if (!r) { backToIdle(); return; }
       if (E.needsPick(r, S()) && !(ui.pick && E.canPick(r, ui.pick, S()))) { return; }
       ctx.persist(E.confirmPlay(S(), r.id, ui.pick));
@@ -3809,6 +3856,15 @@ html,body{background:#9e0d14}
       render();
     });
   }
+  /* Bản trong localStorage mới hơn bản đang mở (tab khác vừa ghi) → lấy, chỉ khi đang chờ và không mở Quản lý. */
+  function syncFromDisk() {
+    if (!play || play.phase() !== "idle" || !el.adminLayer.hidden) { return; }
+    var disk = E.parseState(TC.store.readLocal(CFG.key));
+    if (!disk || (disk.savedAt || "") <= (state.savedAt || "")) { return; }
+    state = disk;
+    ["A", "B"].forEach(function (k) { $("tcSerial" + k).textContent = C.serial(state.spins.length + 1); });
+    render();
+  }
   function blocked() { return !isTest() && !E.canPlay(state); }
 
   /* ---------- bố cục: 2 thẻ đứng cạnh nhau (tỉ lệ 0.70), khe giữa cho đồng xu; lúc chờ thu nhỏ dưới tiêu đề ---------- */
@@ -3838,7 +3894,7 @@ html,body{background:#9e0d14}
   /* Màn chờ: tiêu đề trên, 2 thẻ thu nhỏ giữa, nút dưới. Ngang đủ chỗ thì slogan thành 2 vế ôm 2 thẻ (is-flank). */
   function idleFit(vw, sh, p, pairW, bottomH, flank) {
     el.root.classList.toggle("is-flank", flank);
-    var titlesH = el.titles.getBoundingClientRect().height;
+    var titlesH = el.titles.offsetHeight; /* không tính transform lúc đang chơi (tiêu đề thu nhỏ .96) → layout() chạy được ở mọi pha */
     var titleTop = Math.max(8, sh * 0.022);
     var room = sh - titleTop - titlesH - bottomH - 22;
     var idleScale = Math.max(0.4, Math.min(0.92, room / (p.ch * 1.05), (vw * (flank ? 0.56 : 0.9)) / pairW));
@@ -3984,11 +4040,22 @@ html,body{background:#9e0d14}
     /* iPad: nhấc ngón khỏi thẻ = bắt đầu (pointerup, không chờ "click" của Safari; vuốt thử trên thẻ lúc chờ cũng bắt đầu). */
     /* Luật 30/11: khách chọn 1 thẻ → chạm thẻ nào thì cào thẻ đó (chạm vào khe giữa 2 thẻ thì chưa bắt đầu). */
     el.skip.addEventListener("click", function () { play.skip(); });
-    var downSide = null;
+    /* 01/12 ổn định: nhớ ngón chạm đầu tiên (pointerId) — ngón thứ 2 / lòng bàn tay chạm thẻ kia không đổi thẻ đã chọn;
+       nhấc đúng ngón đó mới bắt đầu. Mất pointerup (iOS cắt cử chỉ) thì sau 1,5 s chạm mới thay thế. */
+    var down = null;
     function sideOf(ev) { var c = ev.target && ev.target.closest ? ev.target.closest(".tc-card") : null; return c ? Number(c.getAttribute("data-side")) : null; }
-    el.pair.addEventListener("pointerdown", function (ev) { downSide = play.phase() === "idle" ? sideOf(ev) : null; });
-    el.pair.addEventListener("pointerup", function () { if (downSide !== null && play.phase() === "idle") { play.start(downSide); } downSide = null; });
-    el.pair.addEventListener("pointercancel", function () { downOnPair = false; });
+    el.pair.addEventListener("pointerdown", function (ev) {
+      if (down && ev.pointerId !== down.id && Date.now() - down.at < 1500) { return; }
+      var side = play.phase() === "idle" ? sideOf(ev) : null;
+      down = side === null ? null : { side: side, id: ev.pointerId, at: Date.now() };
+    });
+    el.pair.addEventListener("pointerup", function (ev) {
+      if (!down || ev.pointerId !== down.id) { return; }
+      var side = down.side;
+      down = null;
+      if (play.phase() === "idle") { play.start(side); }
+    });
+    el.pair.addEventListener("pointercancel", function (ev) { if (down && ev.pointerId === down.id) { down = null; } });
     el.stage.addEventListener("pointermove", play.follow, { passive: true });
     el.stage.addEventListener("pointerdown", function (ev) { play.follow(ev); play.tapStage(); });
     el.rcard.addEventListener("click", play.clickResult);
@@ -4025,8 +4092,20 @@ html,body{background:#9e0d14}
       if (!(t.closest && t.closest(".tc-admin,.tc-hist-list,.tc-rcard"))) { ev.preventDefault(); }
     }, { passive: false });
     ["gesturestart", "gesturechange", "dblclick"].forEach(function (t) { document.addEventListener(t, function (ev) { ev.preventDefault(); }, { passive: false }); });
-    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") { render(); } else { A.scratchStop(); } });
-    window.addEventListener("resize", function () { if (play.phase() === "idle" || play.phase() === "result") { layout(); } });
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") { syncFromDisk(); render(); } else { A.scratchStop(); } });
+    /* 01/12: xoay iPad giữa lượt cũng xếp lại ngay (trước đây chỉ xếp khi chờ / thẻ quà → thẻ bị cắt, về màn chờ vẫn giữ bố cục cũ).
+       Lớp nhũ giữ tỉ lệ (kích thước ô cào theo cqw) nên chỉ co giãn đều; scratch.js đo lại khung mỗi lần chạm. iOS báo kích thước mới trễ
+       → xếp thêm 1 lần sau 350 ms. */
+    var relayout = 0;
+    function onResize() {
+      window.cancelAnimationFrame(relayout);
+      relayout = window.requestAnimationFrame(layout);
+      window.setTimeout(layout, 350);
+    }
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    /* 01/12: 2 tab cùng mở game trên 1 máy → tab cũ không được ghi đè lượt / kho của tab kia: lúc chờ thì lấy bản mới hơn. */
+    window.addEventListener("storage", function (ev) { if (!ev.key || ev.key === CFG.key) { syncFromDisk(); } });
     [el.root, el.stage].forEach(function (box) {
       box.addEventListener("scroll", function () { if (box.scrollTop || box.scrollLeft) { box.scrollTop = 0; box.scrollLeft = 0; } });
     });
