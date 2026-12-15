@@ -958,7 +958,7 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
    chỉ đổi khóa lưu / PIN / chữ. Đổi số quà ở 1 chỗ: CFG.quota (suất) + DEFAULT_STOCK (kho tự nạp) bên dưới; tên quà ở copy.js.
    - lượt nào cũng có quà (khách dùng dịch vụ / mua hàng tại cửa hàng = 1 lượt mở hộp);
    - quà đặc biệt trong 50 lượt thật đầu tiên tính gộp từ ngày 23/12. Mỗi vòng 5 lượt: 4 lượt quà thường
-     (Móc khóa Lucas, Clicker Lucas hoặc túi YOYO còn hàng), lượt 5 là sản phẩm đặc biệt nếu còn suất và tồn kho.
+     (Móc khóa Lucas, Clicker Lucas hoặc túi YOYO còn hàng), lượt 5 là quà đặc biệt nếu còn suất và tồn kho.
    - Khi hết quà phù hợp với lượt kế tiếp, game chờ nhân viên nhập kho.
    - DEMO trước ngày 23/12 và Content không trừ kho.
    Hàm thuần: nhận state, trả state mới; không sửa object cũ. */
@@ -999,10 +999,10 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
     items: ["hub", "non", "wipe", "tuida", "mockhoalucas", "clicker"],
     after: ["mockhoalucas", "clicker", "yoyo"],
     premium: ["hub", "non", "tuida", "wipe"],
-    quota: { hub: 3, non: 1, tuida: 3, wipe: 0, giam10: 0 },
+    quota: { hub: 1, non: 1, tuida: 1, wipe: 2, giam10: 1 },
     windowSize: 50,
     holdMs: 2000,
-    contentOdds: { hub: 12, non: 18, tuida: 15, yoyo: 20, mockhoalucas: 12, clicker: 12 },
+    contentOdds: { hub: 12, non: 18, tuida: 15, wipe: 13, giam10: 8, yoyo: 20, mockhoalucas: 12, clicker: 12 },
     contentHubGap: 4,
     contentIdleMin: 20,
     prizes: withCopy({
@@ -1065,29 +1065,47 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
   }
 
   /* ---------- lưu trữ trên máy (localStorage, key riêng 25.12: không đụng dữ liệu thẻ cào 12.12 / máy gắp BF) ---------- */
-  /* Chỉ tự nạp các món đã có số đếm. Nhân viên nhập số lượng ba món quà thường theo tồn tại quầy. */
-  var DEFAULT_STOCK = [["hub", "vang", 2], ["hub", "den", 1], ["non", "hyper", 1], ["tuida", "tuida", 3]];
+  /* Tồn mặc định riêng cho game. YOYO tổng 150, chia 30 cho mỗi màu. */
+  var DEFAULT_STOCK = [
+    ["hub", "vang", 1], ["non", "hyper", 1], ["tuida", "tuida", 1], ["wipe", "wipe", 2],
+    ["mockhoalucas", "mockhoalucas", 150], ["clicker", "clicker", 150],
+    ["yoyo", "orange", 30], ["yoyo", "lemon", 30], ["yoyo", "pink", 30], ["yoyo", "purple", 30], ["yoyo", "forest", 30]
+  ];
   var DEFAULT_ID = "s-macdinh-";
+  var QUOTA_REVISION = 2;
+  var PREVIOUS_QUOTA = { hub: 3, non: 1, tuida: 3, wipe: 0, giam10: 0 };
   function isDefaultEntry(e) { return typeof e.id === "string" && e.id.indexOf(DEFAULT_ID) === 0; }
-  /* Dòng kho mặc định thuộc về code: mỗi lần đọc thay bằng DEFAULT_STOCK hiện tại (máy đã lưu kho cũ tự cập nhật);
-     dòng nhân viên nhập / bớt / trao giữ nguyên. Máy chỉ có kho nhân viên tự nhập (không dòng mặc định) thì để nguyên. */
+  /* Thay dòng mặc định bằng cấu hình hiện tại. Nếu một món mới có mặc định đã được nhân viên
+     nhập thủ công, dùng số đã nhập để tránh cộng kho hai lần. */
   function withDefaultStock(ledger) {
+    var seeded = new Set(ledger.filter(isDefaultEntry).map(function (e) { return e.prize; }));
     var own = ledger.filter(function (e) { return !isDefaultEntry(e); });
-    var staffIn = own.some(function (e) { return e.kind === "nhap"; });
-    if (staffIn && own.length === ledger.length) { return ledger; }
-    return DEFAULT_STOCK.map(function (r, i) {
-      return { id: DEFAULT_ID + i, t: "", prize: r[0], variant: r[1], qty: r[2], kind: "nhap", note: "Kho mặc định (tự nạp)" };
+    var entered = new Set(own.filter(function (e) { return e.kind === "nhap"; }).map(function (e) { return e.prize; }));
+    if (entered.size && !seeded.size) { return ledger; }
+    return DEFAULT_STOCK.filter(function (r) { return seeded.has(r[0]) || !entered.has(r[0]); }).map(function (r) {
+      return { id: DEFAULT_ID + r[0] + "-" + r[1], t: "", prize: r[0], variant: r[1], qty: r[2], kind: "nhap", note: "Kho mặc định (tự nạp)" };
     }).concat(own);
   }
   function seedState() {
-    return { version: 1, spins: [], ledger: withDefaultStock([]), extra: {}, custom: [], quota: {}, muted: false, mode: "event", savedAt: "" };
+    return { version: 1, spins: [], ledger: withDefaultStock([]), extra: {}, custom: [], quota: {}, quotaRevision: QUOTA_REVISION,
+             muted: false, mode: "event", savedAt: "" };
+  }
+  /* Các phiên bản cũ lưu cả giá trị mặc định mỗi khi nhấn Lưu suất. Giữ các suất đã chỉnh riêng. */
+  function savedQuota(s) {
+    var quota = s.quota && typeof s.quota === "object" ? s.quota : {};
+    if (s.quotaRevision === QUOTA_REVISION) { return quota; }
+    var migrated = assign(quota);
+    Object.keys(PREVIOUS_QUOTA).forEach(function (k) {
+      if (Number(migrated[k]) === PREVIOUS_QUOTA[k]) { delete migrated[k]; }
+    });
+    return migrated;
   }
   /* Chuẩn hóa 1 bản lưu → state; sai cấu trúc → null. */
   function normalize(s) {
     if (!s || s.version !== 1 || !Array.isArray(s.spins) || !Array.isArray(s.ledger)) { return null; }
     return { version: 1, spins: s.spins, ledger: withDefaultStock(s.ledger), extra: s.extra && typeof s.extra === "object" ? s.extra : {},
              custom: Array.isArray(s.custom) ? s.custom : [],
-             quota: s.quota && typeof s.quota === "object" ? s.quota : {},
+             quota: savedQuota(s), quotaRevision: QUOTA_REVISION,
              muted: !!s.muted, mode: s.mode === "content" ? "content" : "event", savedAt: typeof s.savedAt === "string" ? s.savedAt : "" };
   }
   function parseState(raw) {
@@ -1143,16 +1161,16 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
     return customOf(k, s) ? stockIn(k, s) : 0;
   }
   function quotaLeft(k, s) { return Math.max(0, quotaOf(k, s) - windowGiven(k, s)); }
-  function giftKeys(s) { return CFG.premium.concat(shownCustom(s).map(function (c) { return c.id; })); }
+  function giftKeys(s) { return CFG.premium.concat(shownCustom(s).map(function (c) { return c.id; }), ["giam10"]); }
   function giftPool(s) {
     if (!inWindow(s)) { return []; }
     return giftKeys(s).filter(function (k) { return quotaLeft(k, s) > 0 && available(k, s); });
   }
-  /* Quà đặc biệt còn phải ra trong cửa sổ = Σ min(suất còn, hàng còn). */
+  /* Phiếu ưu đãi chỉ theo dõi suất, không có tồn vật lý. */
   function specialsLeft(s) {
     if (!inWindow(s)) { return 0; }
     return giftKeys(s).reduce(function (sum, k) {
-      var stock = Math.max(0, leftOf(k, s));
+      var stock = prizeOf(k, s).kind === "voucher" ? Infinity : Math.max(0, leftOf(k, s));
       return sum + Math.min(quotaLeft(k, s), stock);
     }, 0);
   }
@@ -2040,7 +2058,7 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
       var live = E.liveSpins(s).length;
       var inWin = Math.min(live, CFG.windowSize);
       return "<div class=\"hq-note\"><p>Quà đặc biệt chỉ trong <b>" + CFG.windowSize + " khách thật đầu tiên</b> (từ " + E.shortDay(CFG.start) + "): đã có <b>" + inWin + "/" + CFG.windowSize +
-        "</b> khách · còn <b>" + E.specialsLeft(s) + "</b> sản phẩm đặc biệt" + (live >= CFG.windowSize ? " · các lượt tiếp theo bốc quà thường" : "") +
+        "</b> khách · còn <b>" + E.specialsLeft(s) + "</b> suất quà đặc biệt" + (live >= CFG.windowSize ? " · các lượt tiếp theo bốc quà thường" : "") +
         ".</p><div class=\"hq-bar\"><span style=\"width:" + (inWin / CFG.windowSize * 100).toFixed(1) + "%\"></span></div></div>";
     }
     function overviewHtml() {
@@ -2065,7 +2083,7 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
           "<td class=\"num\">" + E.windowGiven(k, s) + "</td><td class=\"num\"><b>" + E.quotaLeft(k, s) + "</b></td><td class=\"num\">" + stockText(k, s) + "</td></tr>";
       }).join("");
       return "<p>Mỗi vòng có <b>4 lượt bốc độc lập</b> giữa móc khóa Lucas, Clicker Lucas và túi YOYO còn hàng. " +
-        "<b>Lượt thứ 5 ra một sản phẩm đặc biệt</b> nếu còn hàng và còn suất trong " + CFG.windowSize +
+        "<b>Lượt thứ 5 ra một quà đặc biệt</b> khi còn hàng và còn suất trong " + CFG.windowSize +
         " lượt thật đầu tiên. Khi hết suất đặc biệt, mỗi lượt bốc quà thường.</p>" +
         "<table><thead><tr><th>Quà đặc biệt</th><th class=\"num\">Suất</th><th class=\"num\">Đã ra</th><th class=\"num\">Còn suất</th><th class=\"num\">Tồn kho</th></tr></thead><tbody>" + rows + "</tbody></table>" +
         "<div class=\"hq-row\"><button class=\"hq-btn\" type=\"button\" data-act=\"savequota\">Lưu suất</button>" +
@@ -2102,7 +2120,7 @@ svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
     }
     function stockHtml() {
       var s = S();
-      return "<p>Nhập số đếm thực tế của móc khóa Lucas, Clicker Lucas và túi YOYO theo màu trước khi mở game tại quầy. Game chỉ bốc món còn hàng.</p>" +
+      return "<p>Kho game mặc định có 150 móc khóa Lucas, 150 Clicker Lucas và 150 túi YOYO (30 mỗi màu). Dùng bảng này để điều chỉnh theo số đếm tại quầy.</p>" +
         E.stockKeys(s).map(function (k) {
           var add = k === "yoyo" ? "<div class=\"hq-row\"><input class=\"hq-text\" id=\"hqNewName\" placeholder=\"Tên màu mới (vd Xanh băng)\"><input class=\"hq-color\" id=\"hqNewSwatch\" type=\"color\" value=\"#8fb8e8\"><button class=\"hq-btn is-soft\" type=\"button\" data-act=\"addcolour\">Thêm màu</button></div>" : "";
           return "<h3>" + esc(E.prizeOf(k, s).name) + " · còn " + Math.max(0, E.leftOf(k, s)) + "</h3><table><thead><tr><th>Màu / loại</th><th class=\"num\">Đã nhập</th><th class=\"num\">Đã trao</th><th class=\"num\">Điều chỉnh</th><th class=\"num\">Còn</th><th>Nhập thêm / bớt</th></tr></thead><tbody>" + stockRows(s, k) + "</tbody></table>" + add;
