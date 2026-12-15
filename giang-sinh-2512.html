@@ -196,10 +196,22 @@ body{position:fixed;inset:0}
 .hq-ptier{padding:calc(var(--ps) * .018) calc(var(--ps) * .055);border-radius:999px;background:var(--noel-red-pill);border:1.5px solid var(--noel-gold);color:#FFF9E6;
   font-size:max(10px,calc(var(--ps) * .042));font-weight:900;letter-spacing:.16em;box-shadow:0 6px 14px var(--noel-shadow)}
 .hq-prize.is-big .hq-ptier{background:var(--noel-gold-btn);color:var(--noel-red-d);border-color:#fff6d0}
-.hq-pbox{position:relative;display:grid;place-items:center;width:calc(var(--ps) * .74);height:calc(var(--ps) * .74);border-radius:50%;
+.hq-pbox{position:relative;display:grid;place-items:center;grid-template:minmax(0,1fr) / minmax(0,1fr);width:calc(var(--ps) * .74);height:calc(var(--ps) * .74);border-radius:50%;
   background:radial-gradient(circle at 50% 42%,#ffffff 0%,#FFFBF0 46%,rgba(255,243,200,.9) 62%,rgba(255,226,140,0) 72%)}
 .hq-pbox::after{content:"";position:absolute;inset:6%;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(244,203,104,.75);pointer-events:none}
-.hq-pimg{display:block;max-width:82%;max-height:82%;object-fit:contain;filter:drop-shadow(0 calc(var(--ps) * .03) calc(var(--ps) * .03) rgba(40,20,10,.3))}
+
+.hq-pimg{position:absolute;inset:0;margin:auto;display:block;object-fit:contain}
+.hq-pbox > .hq-pimg{width:var(--reveal-w,74%);height:var(--reveal-h,72%);
+  filter:drop-shadow(0 calc(var(--ps) * .018) calc(var(--ps) * .025) rgba(40,20,10,.26))}
+.hq-pimg[data-prize=mockhoalucas]{--reveal-w:34%;--reveal-h:78%;--card-w:42%;--card-h:84%}
+.hq-pimg[data-prize=clicker]{--reveal-w:75%;--reveal-h:80%;--card-w:70%;--card-h:86%}
+.hq-pimg[data-prize=yoyo]{--reveal-w:73%;--reveal-h:74%;--card-w:75%;--card-h:84%}
+.hq-pimg[data-prize=hub]{--reveal-w:79%;--reveal-h:63%;--card-w:84%;--card-h:74%}
+.hq-pimg[data-prize=hub][data-variant=den]{--reveal-w:73%;--reveal-h:72%;--card-w:78%;--card-h:80%}
+.hq-pimg[data-prize=non]{--reveal-w:74%;--reveal-h:65%;--card-w:78%;--card-h:74%}
+.hq-pimg[data-prize=tuida]{--reveal-w:74%;--reveal-h:76%;--card-w:77%;--card-h:82%}
+.hq-pimg[data-prize=wipe]{--reveal-w:77%;--reveal-h:65%;--card-w:80%;--card-h:73%}
+svg.hq-pimg{--reveal-w:40%;--reveal-h:40%;--card-w:37%;--card-h:50%}
 .hq-pname{max-width:calc(var(--ps) * 1.5);padding:calc(var(--ps) * .022) calc(var(--ps) * .07);border-radius:calc(var(--ps) * .05);background:linear-gradient(180deg,rgba(158,10,18,.95),rgba(106,6,12,.95));
   border:1.5px solid rgba(255,226,140,.85);color:var(--noel-cream);font-size:max(13px,calc(var(--ps) * .07));font-weight:900;line-height:1.2;text-align:center;text-wrap:balance;
   box-shadow:0 10px 22px var(--noel-shadow)}
@@ -355,8 +367,8 @@ body{position:fixed;inset:0}
 .hq-rphoto{position:relative;display:flex;align-items:center;justify-content:center;min-height:320px;padding:36px;border-radius:30px 0 0 30px;overflow:hidden;
   background:radial-gradient(60% 50% at 50% 46%,#ffffff 0%,rgba(255,255,255,0) 72%),linear-gradient(165deg,#FFFBF0 0%,#fbf0da 55%,#f3e2c0 100%);--ps:320px}
 .hq-rphoto::after{content:"";position:absolute;top:18px;bottom:18px;right:0;width:2px;background:linear-gradient(180deg,transparent,var(--gilt),transparent)}
-.hq-rphoto>*{animation:tcRIn .7s cubic-bezier(.2,1.4,.4,1) both}
-.hq-rphoto img{position:relative;display:block;margin:0 auto;max-width:86%;max-height:280px;object-fit:contain;filter:drop-shadow(0 20px 24px rgba(58,29,23,.28))}
+.hq-rphoto > .hq-ticket{animation:tcRIn .7s cubic-bezier(.2,1.4,.4,1) both}
+.hq-rphoto > .hq-pimg{width:min(var(--card-w,76%),340px);height:min(var(--card-h,78%),280px);filter:drop-shadow(0 10px 13px rgba(58,29,23,.22))}
 .hq-rinfo{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:38px 36px 32px;background:radial-gradient(110% 80% at 30% 0%,#ef2a32 0%,var(--noel-red) 40%,var(--noel-red-d) 100%);border-radius:0 30px 30px 0}
 .hq-rtier{display:inline-block;padding:7px 14px 6px;border-radius:999px;border:1.5px solid rgba(255,226,140,.8);color:var(--gilt-l);font-size:12px;font-weight:900;letter-spacing:.22em}
 .hq-rcard.is-big .hq-rtier{background:var(--gilt-grad);color:var(--noel-red-d);border-color:transparent}
@@ -1618,12 +1630,13 @@ body{position:fixed;inset:0}
     var c = E.customOf(prize, s);
     return c && c.img ? c.img : "";
   }
-  var GIFT = "<svg class=\"hq-pimg\" viewBox=\"0 0 40 40\" style=\"width:40%\" aria-hidden=\"true\"><rect x=\"7\" y=\"16\" width=\"26\" height=\"18\" rx=\"3\" fill=\"#dc1e26\"/>" +
+  var GIFT = "<svg class=\"hq-pimg\" viewBox=\"0 0 40 40\" aria-hidden=\"true\"><rect x=\"7\" y=\"16\" width=\"26\" height=\"18\" rx=\"3\" fill=\"#dc1e26\"/>" +
     "<rect x=\"5\" y=\"11\" width=\"30\" height=\"7\" rx=\"2\" fill=\"#9e0a12\"/><rect x=\"18\" y=\"11\" width=\"4\" height=\"23\" fill=\"#ffe28c\"/></svg>";
   function artHtml(prize, vid, s, id) {
     if (prize === "giam10") { return "<span class=\"hq-ticket\"><b>" + esc(HQ.COPY.voucher.big) + "</b><small>" + esc(HQ.COPY.voucher.small) + "</small></span>"; }
     var src = photoSrc(prize, vid, s);
-    return src ? "<img class=\"hq-pimg\"" + (id ? " id=\"" + id + "\"" : "") + " src=\"" + src + "\" alt=\"\" draggable=\"false\" decoding=\"async\">" : GIFT;
+    return src ? "<img class=\"hq-pimg\" data-prize=\"" + esc(prize) + "\" data-variant=\"" + esc(vid || "") + "\"" +
+      (id ? " id=\"" + id + "\"" : "") + " src=\"" + src + "\" alt=\"\" draggable=\"false\" decoding=\"async\">" : GIFT;
   }
   function colourName(prize, vid, s) {
     return vid && E.variantsOf(prize, s).length > 1 ? E.variantOf(prize, vid, s).name.split(" · ")[0] : "";
@@ -2528,7 +2541,10 @@ body{position:fixed;inset:0}
       Array.prototype.forEach.call(el.rcard.querySelectorAll("[data-pick]"), function (b) { b.classList.toggle("is-on", b.getAttribute("data-pick") === vid); });
       var photo = document.getElementById("hqRPhoto");
       var src = C.photoSrc(r.prize, vid, S());
-      if (photo && src) { photo.src = src; }
+      if (photo && src) {
+        photo.setAttribute("data-variant", vid);
+        photo.src = src;
+      }
       var done = el.rcard.querySelector("[data-act=done]");
       if (done) { done.disabled = false; }
       A.tap();
